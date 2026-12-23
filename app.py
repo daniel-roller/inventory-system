@@ -63,8 +63,15 @@ elif page == "盤點調整":
 elif page == "進出貨報表":
     start = st.date_input("開始日期", date.today().replace(day=1))
     end = st.date_input("結束日期", date.today())
-    table(inv.report(db, start.isoformat(), end.isoformat()),
-          {"sku": "料號", "name": "品名", "total_in": "入庫", "total_out": "出庫", "total_adjust": "盤點增減"})
+    rows = inv.report(db, start.isoformat(), end.isoformat())
+    if not rows:
+        st.info("這段期間沒有進出紀錄")
+        st.stop()
+    table(rows, {"sku": "料號", "name": "品名", "total_in": "入庫", "total_out": "出庫", "total_adjust": "盤點增減"})
+    st.bar_chart([{"料號": r["sku"], "入庫": r["total_in"], "出庫": r["total_out"]} for r in rows],
+                 x="料號", y=["入庫", "出庫"], stack=False)
+    st.download_button("下載報表 (CSV)", inv.report_csv(rows).encode("utf-8-sig"),
+                       f"report_{start}_{end}.csv", "text/csv")
 
 else:
     with st.form("new"):

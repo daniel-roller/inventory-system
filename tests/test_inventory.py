@@ -64,3 +64,10 @@ def test_failed_write_rolls_back(db, pid):
         inv.stock_out(db, pid, 1)
     assert inv.stock(db, pid) == 5
     assert not db.in_transaction
+
+
+def test_report_csv(db):
+    pid = inv.add_product(db, "T-2", "=危險,品名")
+    inv.stock_in(db, pid, 3)
+    text = inv.report_csv(inv.report(db, "2000-01-01", "2999-12-31"))
+    assert text.splitlines()[1] == 'T-2,"\'=危險,品名",3,0,0'

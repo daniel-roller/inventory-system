@@ -1,4 +1,6 @@
 """倉儲庫存的核心邏輯。庫存量不另外存，一律由進出紀錄加總。"""
+import csv
+import io
 import sqlite3
 
 SCHEMA = """
@@ -112,6 +114,17 @@ def report(db, start, end):
         WHERE date(m.created_at) BETWEEN ? AND ?
         GROUP BY p.id ORDER BY p.sku
     """, (start, end))]
+
+
+def report_csv(rows):
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["料號", "品名", "入庫", "出庫", "盤點增減"])
+    for r in rows:
+        # 避免 Excel 把 = 開頭的文字當公式執行
+        text = ["'" + v if v.startswith(("=", "+", "-", "@")) else v for v in (r["sku"], r["name"])]
+        writer.writerow(text + [r["total_in"], r["total_out"], r["total_adjust"]])
+    return out.getvalue()
 
 
 def history(db, product_id):
