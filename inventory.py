@@ -3,6 +3,8 @@ import csv
 import io
 import sqlite3
 
+REORDER_TIMES = 2  # 補貨時補到安全庫存的幾倍
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY,
@@ -103,27 +105,37 @@ def low_stock(db):
     return [p for p in stock_list(db) if p["qty"] < p["safety_stock"]]
 
 
+def reorder_list(db):
+    """低庫存的產品，加上建議補貨量：補到安全庫存的 REORDER_TIMES 倍。"""
+    return [{**p, "suggest": p["safety_stock"] * REORDER_TIMES - p["qty"]} for p in low_stock(db)]
+
+
 def report(db, start, end):
-    """start、end 是 'YYYY-MM-DD'，兩天都算在內。"""
-    return [dict(r) for r in db.execute("""
+    """start、end 是 'YYYY-MM-DD'，兩天都算在內。期初＋入庫－出庫＋盤點增減＝期末。"""
+    rows = [dict(r) for r in db.execute("""
         SELECT p.sku, p.name,
-               SUM(CASE WHEN m.kind = '入庫' THEN m.change ELSE 0 END) AS total_in,
-               SUM(CASE WHEN m.kind = '出庫' THEN -m.change ELSE 0 END) AS total_out,
-               SUM(CASE WHEN m.kind = '盤點調整' THEN m.change ELSE 0 END) AS total_adjust
+               SUM(CASE WHEN date(m.created_at) < :start THEN m.change ELSE 0 END) AS opening,
+               SUM(CASE WHEN date(m.created_at) >= :start AND m.kind = '入庫' THEN m.change ELSE 0 END) AS total_in,
+               SUM(CASE WHEN date(m.created_at) >= :start AND m.kind = '出庫' THEN -m.change ELSE 0 END) AS total_out,
+               SUM(CASE WHEN date(m.created_at) >= :start AND m.kind = '盤點調整' THEN m.change ELSE 0 END) AS total_adjust
         FROM movements m JOIN products p ON p.id = m.product_id
-        WHERE date(m.created_at) BETWEEN ? AND ?
+        WHERE date(m.created_at) <= :end
         GROUP BY p.id ORDER BY p.sku
-    """, (start, end))]
+    """, {"start": start, "end": end})]
+    for r in rows:
+        r["closing"] = r["opening"] + r["total_in"] - r["total_out"] + r["total_adjust"]
+    # 整段期間都是 0 的產品不用列
+    return [r for r in rows if any(r[k] for k in ("opening", "total_in", "total_out", "total_adjust"))]
 
 
 def report_csv(rows):
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["料號", "品名", "入庫", "出庫", "盤點增減"])
+    writer.writerow(["料號", "品名", "期初", "入庫", "出庫", "盤點增減", "期末"])
     for r in rows:
         # 避免 Excel 把 = 開頭的文字當公式執行
         text = ["'" + v if v.startswith(("=", "+", "-", "@")) else v for v in (r["sku"], r["name"])]
-        writer.writerow(text + [r["total_in"], r["total_out"], r["total_adjust"]])
+        writer.writerow(text + [r["opening"], r["total_in"], r["total_out"], r["total_adjust"], r["closing"]])
     return out.getvalue()
 
 
