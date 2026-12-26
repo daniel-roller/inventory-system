@@ -29,10 +29,23 @@ def table(rows, names):
 
 
 if page == "庫存總覽":
-    for p in inv.low_stock(db):
-        st.warning(f"低庫存：{p['sku']} {p['name']} 剩 {p['qty']}，安全庫存 {p['safety_stock']}")
-    table(products, {"sku": "料號", "name": "品名", "qty": "現有庫存", "safety_stock": "安全庫存"})
-    pid = st.selectbox("查看某項產品的紀錄", list(label), format_func=label.get)
+    reorder = inv.reorder_list(db)
+    a, b = st.columns(2)
+    a.metric("產品品項", len(products))
+    b.metric("低庫存品項", len(reorder))
+    if reorder:
+        st.warning(f"有 {len(reorder)} 項低於安全庫存，建議補貨：")
+        table(reorder, {"sku": "料號", "name": "品名", "qty": "現有庫存",
+                        "safety_stock": "安全庫存", "suggest": "建議補貨量"})
+        st.caption(f"建議補貨量 = 安全庫存 × {inv.REORDER_TIMES} － 現有庫存")
+    st.subheader("所有產品")
+    word = st.text_input("搜尋料號或品名").strip().lower()
+    found = [p for p in products if word in f"{p['sku']} {p['name']}".lower()]
+    if not found:
+        st.info("找不到符合的產品")
+        st.stop()
+    table(found, {"sku": "料號", "name": "品名", "qty": "現有庫存", "safety_stock": "安全庫存"})
+    pid = st.selectbox("查看某項產品的紀錄", [p["id"] for p in found], format_func=label.get)
     table(inv.history(db, pid), {"created_at": "時間", "kind": "類型", "change": "增減", "reason": "備註"})
 
 elif page == "入庫／出庫":
@@ -64,10 +77,15 @@ elif page == "進出貨報表":
     start = st.date_input("開始日期", date.today().replace(day=1))
     end = st.date_input("結束日期", date.today())
     rows = inv.report(db, start.isoformat(), end.isoformat())
-    if not rows:
-        st.info("這段期間沒有進出紀錄")
+    if start > end:
+        st.error("開始日期不能晚於結束日期")
         st.stop()
-    table(rows, {"sku": "料號", "name": "品名", "total_in": "入庫", "total_out": "出庫", "total_adjust": "盤點增減"})
+    if not rows:
+        st.info("這段期間沒有庫存或進出紀錄")
+        st.stop()
+    table(rows, {"sku": "料號", "name": "品名", "opening": "期初", "total_in": "入庫", "total_out": "出庫",
+                 "total_adjust": "盤點增減", "closing": "期末"})
+    st.caption("期初＋入庫－出庫＋盤點增減＝期末")
     st.bar_chart([{"料號": r["sku"], "入庫": r["total_in"], "出庫": r["total_out"]} for r in rows],
                  x="料號", y=["入庫", "出庫"], stack=False)
     st.download_button("下載報表 (CSV)", inv.report_csv(rows).encode("utf-8-sig"),
